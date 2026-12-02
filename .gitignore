@@ -1,0 +1,14 @@
+# Secrets: never commit
+secrets.h
+
+# Local databases
+*.db
+*.db-journal
+
+# Build output
+cmake-build-*/
+.pio/
+
+# IDE settings
+.idea/
+.vscode/
