@@ -1,0 +1,148 @@
+#include "state_machine.h"
+
+#include <Arduino.h>
+#include "config.h"
+#include "system_info.h"
+
+namespace telemetry {
+  namespace stateMachine {
+
+    // Private to this file: only the code below can change state
+    namespace {
+      State activeState = State::BOOT; // init to BOOT state
+      FaultReason faultReason = FaultReason::NONE; // active fault = NONE if no fault
+      unsigned long stateEnteredAt = 0; // millis() when the current state began, for timeouts
+      bool justEntered = false; // true on the first pass through a new state
+
+      void changeState(State next) { // this function must be called within this file to change state
+        Serial.printf("[STATE] %s -> %s\n", stateToString(activeState), stateToString(next));
+        activeState = next; // update the current state
+        stateEnteredAt = millis(); // record the current runtime in ms when state was entered
+        justEntered = true; // set justEntered true so we run the first pass code in next state
+      }
+
+      unsigned long timeInStateMs() {
+        return millis() - stateEnteredAt;
+      }
+
+      // ===== STATE HANDLERS =====
+      void handleConnecting() {
+        if (justEntered) {
+          justEntered = false;
+          // TODO: entry action, WiFi.begin()
+        }
+        // TODO: temp fake transition for testing
+        if (timeInStateMs() >= 2000) {
+          changeState(State::SYNCING_TIME);
+        }
+      }
+
+      void handleSyncingTime() {
+        if (justEntered) {
+          justEntered = false;
+          // TODO: entry action, configTime()
+        }
+        // TODO: temp fake transition for testing
+        if (timeInStateMs() >= 2000) {
+          changeState(State::NOMINAL);
+        }
+      }
+
+      void handleNominal() {
+        if (justEntered) {
+          justEntered = false;
+          // TODO: entry action, reset sample and send timers
+        }
+        // TODO: temp fake transition for testing
+        if (timeInStateMs() >= 2000) {
+          changeState(State::OFFLINE);
+        }
+      }
+
+      void handleOffline() {
+        if (justEntered) {
+          justEntered = false;
+          // TODO: entry action, log disconnect and start reconnect timer
+        }
+        // TODO: temp fake transition for testing
+        if (timeInStateMs() >= 2000) {
+          enterFault(FaultReason::TEST);
+        }
+      }
+
+      void handleFault() {
+        if (justEntered) {
+          justEntered = false;
+          if (FAULT_AUTO_REBOOT_ENABLED) {
+            Serial.printf("[ERROR] System fault -> Rebooting in %lu seconds.\n", FAULT_REBOOT_DELAY_MS / 1000UL);
+          } else {
+            Serial.println("[ERROR] System fault -> Auto-Reboot disabled.");
+          }
+          Serial.printf("[LOG] System uptime: %lu seconds\n",
+                        static_cast<unsigned long>(systemInfo::uptimeSeconds()));
+          Serial.printf("[LOG] Fault reported: %s\n", faultReasonToString(faultReason));
+          Serial.flush();
+        }
+
+        if (FAULT_AUTO_REBOOT_ENABLED && timeInStateMs() >= FAULT_REBOOT_DELAY_MS) {
+          Serial.flush();
+          delay(100);
+          ESP.restart();
+        }
+      }
+    }
+
+    // ===== PUBLIC API =====
+    void begin() {
+      changeState(State::CONNECTING); // called while exiting setup, BOOT -> CONNECTING
+    }
+
+    void run() {
+      switch (activeState) { // switch enum for handlers
+        case State::CONNECTING:   handleConnecting();  break;
+        case State::SYNCING_TIME: handleSyncingTime(); break;
+        case State::NOMINAL:      handleNominal();     break;
+        case State::OFFLINE:      handleOffline();     break;
+        case State::FAULT:        handleFault();       break;
+        case State::BOOT: // begin() leaves BOOT, so run() should never see it
+        default:                  enterFault(FaultReason::INVALID_STATE); break;
+      }
+    }
+
+    void enterFault(FaultReason reason) {
+      faultReason = reason;
+      changeState(State::FAULT);
+    }
+
+    State currentState() {
+      return activeState;
+    }
+
+    FaultReason lastFaultReason() {
+      return faultReason;
+    }
+
+    const char* stateToString(State state) {
+      switch (state) {
+        case State::BOOT:         return "BOOT";
+        case State::CONNECTING:   return "CONNECTING";
+        case State::SYNCING_TIME: return "SYNCING_TIME";
+        case State::NOMINAL:      return "NOMINAL";
+        case State::OFFLINE:      return "OFFLINE";
+        case State::FAULT:        return "FAULT";
+        default:                  return "UNKNOWN";
+      }
+    }
+
+    const char* faultReasonToString(FaultReason reason) {
+      switch (reason) {
+        case FaultReason::NONE:              return "NONE";
+        case FaultReason::INVALID_STATE:     return "INVALID_STATE";
+        case FaultReason::TIME_SYNC_TIMEOUT: return "TIME_SYNC_TIMEOUT";
+        case FaultReason::TEST:              return "TEST";
+        default:                             return "UNKNOWN";
+      }
+    }
+
+  }
+}

@@ -1,0 +1,26 @@
+#pragma once
+// Tunable settings for the station firmware. Header-only: constants only.
+
+#include <Arduino.h>
+
+namespace telemetry {
+
+  // Identity
+  constexpr const char* DEVICE_ID = "fresno_telemetry_prototype"; // unique device name
+  constexpr const char* FIRMWARE_VERSION = "1.0.0"; // bump on each release, report in telemetry
+
+  // Serial
+  constexpr unsigned long SERIAL_BAUD = 115200; // must match monitor_speed in platformio.ini
+  constexpr unsigned long SERIAL_STARTUP_DELAY_MS = 5000; // native USB serial needs time to connect
+
+  // Pins
+  constexpr uint8_t DHT_PIN = D2; // update if you change pin layout to microcontroller
+
+  // Timing
+  constexpr unsigned long READ_INTERVAL_MS = 30000; // DHT11 needs at least 1 s between reads
+  constexpr unsigned long FAULT_REBOOT_DELAY_MS = 10000; // time between fault log and reboot
+
+  // Fault handling
+  constexpr bool FAULT_AUTO_REBOOT_ENABLED = false; // set true before deploying
+
+}
