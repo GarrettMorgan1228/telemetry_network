@@ -1,10 +1,11 @@
 #pragma once
-// Sensor hardware. Reading functions get added here next.
+// Sensor hardware: initialization and validated reads.
 
 namespace telemetry {
   namespace sensors {
 
     void begin(); // initialize sensor hardware
+    bool read(float& tempC, float& humidity); // false if the sensor returned no data
 
   }
 }
