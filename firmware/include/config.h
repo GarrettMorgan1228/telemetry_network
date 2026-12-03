@@ -23,4 +23,7 @@ namespace telemetry {
   // Fault handling
   constexpr bool FAULT_AUTO_REBOOT_ENABLED = false; // set true before deploying
 
+  // Network
+  constexpr unsigned long WIFI_CONNECT_TIMEOUT_MS = 20000; // give up on one attempt after this
+
 }
