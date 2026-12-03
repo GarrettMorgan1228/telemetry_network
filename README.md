@@ -69,18 +69,19 @@ The server listens on port 8000 on all interfaces so stations on the local netwo
 
 PlatformIO project for the Arduino Nano ESP32 (`firmware/`).
 
-**Current state:** modular structure with boot housekeeping, a state machine, and real Wi-Fi connection and NTP time sync. Sensor reading and API reporting are not wired in yet.
+**Current state:** modular structure with boot housekeeping, a state machine, and real Wi-Fi connection, NTP time sync, and scheduled sensor sampling. API reporting is not wired in yet.
 
 | Module          | Responsibility                                                          |
 | --------------- | ----------------------------------------------------------------------- |
 | `config.h`      | Device ID, firmware version, pins, timing and fault settings            |
 | `system_info`   | Boot count (persisted in NVS flash), reset reason, overflow-safe uptime |
-| `sensors`       | DHT11 initialization                                                    |
+| `sensors`       | DHT11 initialization and validated reads                                |
+| `reading.h`     | One timestamped sample with a sequence number for gap detection         |
 | `connectivity`  | Non-blocking Wi-Fi connect, link status, signal strength (RSSI)         |
 | `timekeeping`   | NTP sync in UTC, clock validity check, Unix timestamps                  |
 | `state_machine` | Station modes and fault handling                                        |
 
-The state machine runs `BOOT -> CONNECTING -> SYNCING_TIME -> NOMINAL <-> OFFLINE`, with `FAULT` reachable from any state. State changes are private to the module; other code can only read the state or raise a fault with a reason. `CONNECTING` and `SYNCING_TIME` are implemented. CONNECTING retries every 20 s, or falls back to `OFFLINE` once the clock is valid. SYNCING_TIME faults with `TIME_SYNC_TIMEOUT` after 30 s. `NOMINAL` and `OFFLINE` are still simulated on timers.
+The state machine runs `BOOT -> CONNECTING -> SYNCING_TIME -> NOMINAL <-> OFFLINE`, with `FAULT` reachable from any state. State changes are private to the module; other code can only read the state or raise a fault with a reason. `CONNECTING`, `SYNCING_TIME` and `NOMINAL` are implemented. CONNECTING retries every 20 s, or falls back to `OFFLINE` once the clock is valid. SYNCING_TIME faults with `TIME_SYNC_TIMEOUT` after 30 s. NOMINAL samples every 30 s, faults with `SENSOR_FAILURE` after 3 failed reads in a row, and moves to `OFFLINE` when Wi-Fi drops. `OFFLINE` is still a placeholder.
 
 ### Build and flash
 

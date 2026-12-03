@@ -16,12 +16,9 @@ namespace telemetry {
   // Pins
   constexpr uint8_t DHT_PIN = D2; // update if you change pin layout to microcontroller
 
-  // Timing
-  constexpr unsigned long READ_INTERVAL_MS = 30000; // DHT11 needs at least 1 s between reads
-  constexpr unsigned long FAULT_REBOOT_DELAY_MS = 10000; // time between fault log and reboot
-
   // Fault handling
   constexpr bool FAULT_AUTO_REBOOT_ENABLED = false; // set true before deploying
+  constexpr unsigned long FAULT_REBOOT_DELAY_MS = 10000; // time between fault log and reboot
 
   // Network
   constexpr unsigned long WIFI_CONNECT_TIMEOUT_MS = 20000; // give up on one attempt after this
@@ -31,5 +28,9 @@ namespace telemetry {
   constexpr const char* NTP_SERVER_BACKUP = "time.nist.gov";
   constexpr unsigned long TIME_SYNC_TIMEOUT_MS = 30000; // give up on NTP after this
   constexpr uint32_t MIN_VALID_EPOCH = 1735689600; // 2025-01-01 UTC; earlier means "never synced"
+
+  // Sensors
+  constexpr unsigned long READ_INTERVAL_MS = 30000; // DHT11 needs at least 1 s between reads
+  constexpr uint8_t MAX_CONSECUTIVE_SENSOR_FAILURES = 3; // fault after this many failed reads in a row
 
 }

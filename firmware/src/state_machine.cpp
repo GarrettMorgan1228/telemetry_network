@@ -5,6 +5,8 @@
 #include "system_info.h"
 #include "connectivity.h"
 #include "timekeeping.h"
+#include "sensors.h"
+#include "reading.h"
 
 namespace telemetry {
   namespace stateMachine {
@@ -16,6 +18,10 @@ namespace telemetry {
       unsigned long stateEnteredAt = 0; // millis() when the current state began, for timeouts
       bool justEntered = false; // true on the first pass through a new state
 
+      uint32_t sampleSeq = 0;                // last sequence number used
+      unsigned long lastSampleAt = 0;        // millis() of the last sample attempt
+      uint8_t consecutiveSensorFailures = 0;
+
       void changeState(State next) { // this function must be called within this file to change state
         Serial.printf("[STATE] %s -> %s\n", stateToString(activeState), stateToString(next));
         activeState = next; // update the current state
@@ -25,6 +31,29 @@ namespace telemetry {
 
       unsigned long timeInStateMs() {
         return millis() - stateEnteredAt;
+      }
+
+      void takeSample() {
+        Reading reading;
+
+        if (!sensors::read(reading.tempC, reading.humidity)) {
+          ++consecutiveSensorFailures;
+          Serial.printf("[DATA] Sensor read failed (%u/%u)\n", consecutiveSensorFailures, MAX_CONSECUTIVE_SENSOR_FAILURES);
+          if (consecutiveSensorFailures >= MAX_CONSECUTIVE_SENSOR_FAILURES) {
+            enterFault(FaultReason::SENSOR_FAILURE); // one bad read is noise, several in a row is a fault
+          }
+          return;
+        }
+
+        consecutiveSensorFailures = 0; // a good read clears the failure streak
+        reading.seq = ++sampleSeq; // first reading is #1; 0 means "none yet"
+        reading.timestamp = timekeeping::nowEpoch(); // stamped when sampled, not when sent
+
+        Serial.printf("[DATA] #%lu  t=%lu  %.1f C  %.0f %%\n",
+                      static_cast<unsigned long>(reading.seq),
+                      static_cast<unsigned long>(reading.timestamp),
+                      reading.tempC, reading.humidity);
+        // TODO: Milestone 4, push the reading into the telemetry queue
       }
 
       // ===== STATE HANDLERS =====
@@ -65,11 +94,20 @@ namespace telemetry {
       void handleNominal() {
         if (justEntered) {
           justEntered = false;
-          // TODO: entry action, reset sample and send timers
+          takeSample(); // sample immediately on entry
+          if (activeState != State::NOMINAL) { return; } // takeSample() may have faulted
+          lastSampleAt = millis(); // next sample is READ_INTERVAL_MS from now
         }
-        // TODO: temp fake transition for testing
-        if (timeInStateMs() >= 2000) {
+
+        if (!connectivity::isConnected()) {
+          Serial.println("[NET] Wi-Fi connection lost");
           changeState(State::OFFLINE);
+          return;
+        }
+
+        if (millis() - lastSampleAt >= READ_INTERVAL_MS) {
+          lastSampleAt += READ_INTERVAL_MS; // advance by the interval so samples don't drift
+          takeSample();
         }
       }
 
@@ -153,6 +191,7 @@ namespace telemetry {
         case FaultReason::NONE:              return "NONE";
         case FaultReason::INVALID_STATE:     return "INVALID_STATE";
         case FaultReason::TIME_SYNC_TIMEOUT: return "TIME_SYNC_TIMEOUT";
+        case FaultReason::SENSOR_FAILURE:    return "SENSOR_FAILURE";
         case FaultReason::TEST:              return "TEST";
         default:                             return "UNKNOWN";
       }
