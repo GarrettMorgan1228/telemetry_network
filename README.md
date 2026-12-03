@@ -69,7 +69,7 @@ The server listens on port 8000 on all interfaces so stations on the local netwo
 
 PlatformIO project for the Arduino Nano ESP32 (`firmware/`).
 
-**Current state:** modular structure with boot housekeeping, a state machine, and real Wi-Fi connection handling. Time sync, sensor reading and API reporting are not wired in yet.
+**Current state:** modular structure with boot housekeeping, a state machine, and real Wi-Fi connection and NTP time sync. Sensor reading and API reporting are not wired in yet.
 
 | Module          | Responsibility                                                          |
 | --------------- | ----------------------------------------------------------------------- |
@@ -77,9 +77,10 @@ PlatformIO project for the Arduino Nano ESP32 (`firmware/`).
 | `system_info`   | Boot count (persisted in NVS flash), reset reason, overflow-safe uptime |
 | `sensors`       | DHT11 initialization                                                    |
 | `connectivity`  | Non-blocking Wi-Fi connect, link status, signal strength (RSSI)         |
+| `timekeeping`   | NTP sync in UTC, clock validity check, Unix timestamps                  |
 | `state_machine` | Station modes and fault handling                                        |
 
-The state machine runs `BOOT -> CONNECTING -> SYNCING_TIME -> NOMINAL <-> OFFLINE`, with `FAULT` reachable from any state. State changes are private to the module; other code can only read the state or raise a fault with a reason. `CONNECTING` is implemented: it starts a non-blocking connection attempt and retries every 20 s on timeout. The remaining transitions are simulated on timers while each state's real behavior is implemented.
+The state machine runs `BOOT -> CONNECTING -> SYNCING_TIME -> NOMINAL <-> OFFLINE`, with `FAULT` reachable from any state. State changes are private to the module; other code can only read the state or raise a fault with a reason. `CONNECTING` and `SYNCING_TIME` are implemented. CONNECTING retries every 20 s, or falls back to `OFFLINE` once the clock is valid. SYNCING_TIME faults with `TIME_SYNC_TIMEOUT` after 30 s. `NOMINAL` and `OFFLINE` are still simulated on timers.
 
 ### Build and flash
 

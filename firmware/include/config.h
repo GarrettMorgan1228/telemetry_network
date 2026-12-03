@@ -26,4 +26,10 @@ namespace telemetry {
   // Network
   constexpr unsigned long WIFI_CONNECT_TIMEOUT_MS = 20000; // give up on one attempt after this
 
+  // Time
+  constexpr const char* NTP_SERVER_PRIMARY = "pool.ntp.org";
+  constexpr const char* NTP_SERVER_BACKUP = "time.nist.gov";
+  constexpr unsigned long TIME_SYNC_TIMEOUT_MS = 30000; // give up on NTP after this
+  constexpr uint32_t MIN_VALID_EPOCH = 1735689600; // 2025-01-01 UTC; earlier means "never synced"
+
 }

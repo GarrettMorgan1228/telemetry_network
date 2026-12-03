@@ -4,6 +4,7 @@
 #include "config.h"
 #include "system_info.h"
 #include "connectivity.h"
+#include "timekeeping.h"
 
 namespace telemetry {
   namespace stateMachine {
@@ -35,21 +36,29 @@ namespace telemetry {
 
         if (connectivity::isConnected()) {
           connectivity::logStatus(); // record IP and signal strength for this session
-          changeState(State::SYNCING_TIME);
+          changeState(timekeeping::isTimeValid() ? State::NOMINAL : State::SYNCING_TIME); // skip NTP if clock already set
         } else if (timeInStateMs() >= WIFI_CONNECT_TIMEOUT_MS) {
-          Serial.println("[NET] Connect attempt timed out, retrying");
-          changeState(State::CONNECTING); // re-entering resets the timer and reruns the entry action
+          if (timekeeping::isTimeValid()) {
+            Serial.println("[NET] Timed out connecting to Wi-Fi. Continuing offline...");
+            changeState(State::OFFLINE); // clock is set, so readings can still be timestamped
+          } else {
+            Serial.println("[NET] Timed out connecting to Wi-Fi. Re-trying...");
+            changeState(State::CONNECTING); // no valid time yet, keep trying to reach NTP
+          }
         }
       }
 
       void handleSyncingTime() {
         if (justEntered) {
           justEntered = false;
-          // TODO: entry action, configTime()
+          timekeeping::beginSync(); // non-blocking, SNTP runs in the background
         }
-        // TODO: temp fake transition for testing
-        if (timeInStateMs() >= 2000) {
+
+        if (timekeeping::isTimeValid()) {
+          timekeeping::logTime(); // confirm the synced UTC time in the log
           changeState(State::NOMINAL);
+        } else if (timeInStateMs() >= TIME_SYNC_TIMEOUT_MS) {
+          enterFault(FaultReason::TIME_SYNC_TIMEOUT);
         }
       }
 
