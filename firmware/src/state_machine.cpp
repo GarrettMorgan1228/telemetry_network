@@ -7,6 +7,7 @@
 #include "timekeeping.h"
 #include "sensors.h"
 #include "reading.h"
+#include "telemetry_queue.h"
 
 namespace telemetry {
   namespace stateMachine {
@@ -49,11 +50,13 @@ namespace telemetry {
         reading.seq = ++sampleSeq; // first reading is #1; 0 means "none yet"
         reading.timestamp = timekeeping::nowEpoch(); // stamped when sampled, not when sent
 
-        Serial.printf("[DATA] #%lu  t=%lu  %.1f C  %.0f %%\n",
+        telemetryQueue::push(reading); // held until a send succeeds (Milestone 5)
+
+        Serial.printf("[DATA] #%lu  t=%lu  %.1f C  %.0f %%  (queued: %u)\n",
                       static_cast<unsigned long>(reading.seq),
                       static_cast<unsigned long>(reading.timestamp),
-                      reading.tempC, reading.humidity);
-        // TODO: Milestone 4, push the reading into the telemetry queue
+                      reading.tempC, reading.humidity,
+                      static_cast<unsigned>(telemetryQueue::size()));
       }
 
       // ===== STATE HANDLERS =====
