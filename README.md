@@ -69,14 +69,14 @@ The server listens on port 8000 on all interfaces so stations on the local netwo
 
 PlatformIO project for the Arduino Nano ESP32 (`firmware/`).
 
-**Current state:** modular structure with boot housekeeping, a state machine, and real Wi-Fi connection, NTP time sync, and scheduled sensor sampling. API reporting is not wired in yet.
+**Current state:** modular structure with boot housekeeping, a state machine, and real Wi-Fi connection, NTP time sync, scheduled sensor sampling, and an onboard telemetry queue. API reporting is not wired in yet.
 
 | Module          | Responsibility                                                          |
 | --------------- | ----------------------------------------------------------------------- |
 | `config.h`      | Device ID, firmware version, pins, timing and fault settings            |
 | `system_info`   | Boot count (persisted in NVS flash), reset reason, overflow-safe uptime |
 | `sensors`       | DHT11 initialization and validated reads                                |
-| `reading.h`     | One timestamped sample with a sequence number for gap detection         |
+| `telemetry_queue` (`lib/`) | 24 h ring buffer of readings awaiting upload; when full, overwrites the oldest and counts it as dropped. Includes `reading.h`, one timestamped sample with a sequence number for gap detection. Pure C++, unit-tested on PC |
 | `connectivity`  | Non-blocking Wi-Fi connect, link status, signal strength (RSSI)         |
 | `timekeeping`   | NTP sync in UTC, clock validity check, Unix timestamps                  |
 | `state_machine` | Station modes and fault handling                                        |
@@ -95,6 +95,15 @@ pio device monitor
 ```
 
 `secrets.h` is git-ignored and must never be committed.
+
+### Unit tests
+
+Pure-logic modules in `lib/` are tested on the host PC with Unity. Requires a host C++ compiler (`gcc`/`g++` on PATH).
+
+```
+cd firmware
+pio test -e native
+```
 
 ## Third-party code
 
