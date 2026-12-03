@@ -65,6 +65,25 @@ cmake --build build
 
 The server listens on port 8000 on all interfaces so stations on the local network can reach it.
 
+## Firmware
+
+PlatformIO project for the Arduino Nano ESP32 (`firmware/`).
+
+**Current state:** hardware smoke test. Reads the DHT11 every 2 sec and prints to serial, using non-blocking `millis()` timing. The state machine, Wi-Fi and API reporting are being built as separate modules.
+
+### Build and flash
+
+Requires [PlatformIO Core](https://platformio.org). Libraries are listed in `platformio.ini` and download on the first build.
+
+```
+cd firmware
+cp include/secrets.example.h include/secrets.h   # then fill in Wi-Fi and API URL
+pio run --target upload
+pio device monitor
+```
+
+`secrets.h` is git-ignored and must never be committed.
+
 ## Third-party code
 
 - [cpp-httplib](https://github.com/yhirose/cpp-httplib) (MIT)
