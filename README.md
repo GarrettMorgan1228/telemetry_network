@@ -16,7 +16,7 @@ with a mode-based finite state machine, housekeeping telemetry, and fault handli
 [Dashboard (planned)] --HTTP GET (JSON)---+
 ```
 
-- **Firmware:** Samples sensors, timestamps readings, and sends them as JSON.
+- **Firmware:** Samples sensors, timestamps readings, and sends them as JSON. Being rebuilt as modules; see [Firmware](#firmware).
 - **API:** Validates incoming readings and is the only component that talks to the database.
 - **Database:** One `readings` table of time-series data.
 
@@ -69,7 +69,16 @@ The server listens on port 8000 on all interfaces so stations on the local netwo
 
 PlatformIO project for the Arduino Nano ESP32 (`firmware/`).
 
-**Current state:** hardware smoke test. Reads the DHT11 every 2 sec and prints to serial, using non-blocking `millis()` timing. The state machine, Wi-Fi and API reporting are being built as separate modules.
+**Current state:** modular structure with boot housekeeping and a state machine skeleton. Sensor reading and networking are not wired in yet.
+
+| Module          | Responsibility                                                          |
+| --------------- | ----------------------------------------------------------------------- |
+| `config.h`      | Device ID, firmware version, pins, timing and fault settings            |
+| `system_info`   | Boot count (persisted in NVS flash), reset reason, overflow-safe uptime |
+| `sensors`       | DHT11 initialization                                                    |
+| `state_machine` | Station modes and fault handling                                        |
+
+The state machine runs `BOOT -> CONNECTING -> SYNCING_TIME -> NOMINAL <-> OFFLINE`, with `FAULT` reachable from any state. State changes are private to the module; other code can only read the state or raise a fault with a reason. Transitions are currently simulated on timers while each state's real behavior is implemented.
 
 ### Build and flash
 
