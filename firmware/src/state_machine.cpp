@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include "config.h"
 #include "system_info.h"
+#include "connectivity.h"
 
 namespace telemetry {
   namespace stateMachine {
@@ -29,11 +30,15 @@ namespace telemetry {
       void handleConnecting() {
         if (justEntered) {
           justEntered = false;
-          // TODO: entry action, WiFi.begin()
+          connectivity::beginConnect(); // start one non-blocking attempt per entry
         }
-        // TODO: temp fake transition for testing
-        if (timeInStateMs() >= 2000) {
+
+        if (connectivity::isConnected()) {
+          connectivity::logStatus(); // record IP and signal strength for this session
           changeState(State::SYNCING_TIME);
+        } else if (timeInStateMs() >= WIFI_CONNECT_TIMEOUT_MS) {
+          Serial.println("[NET] Connect attempt timed out, retrying");
+          changeState(State::CONNECTING); // re-entering resets the timer and reruns the entry action
         }
       }
 
