@@ -33,4 +33,9 @@ namespace telemetry {
   constexpr unsigned long READ_INTERVAL_MS = 30000; // DHT11 needs at least 1 s between reads
   constexpr uint8_t MAX_CONSECUTIVE_SENSOR_FAILURES = 3; // fault after this many failed reads in a row
 
+  // Uplink
+  constexpr unsigned long UPLINK_TIMEOUT_MS = 5000; // max time one POST can block
+  constexpr unsigned long SEND_RETRY_BACKOFF_MS = 10000; // wait after a network error
+  constexpr unsigned long RECONNECT_INTERVAL_MS = 60000; // OFFLINE Wi-Fi retry period
+
 }

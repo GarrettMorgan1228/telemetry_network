@@ -8,7 +8,7 @@ namespace telemetry {
   namespace stateMachine {
 
     enum class State : uint8_t { BOOT, CONNECTING, SYNCING_TIME, NOMINAL, OFFLINE, FAULT };
-    enum class FaultReason : uint8_t { NONE, INVALID_STATE, TIME_SYNC_TIMEOUT, SENSOR_FAILURE, TEST };
+    enum class FaultReason : uint8_t { NONE, INVALID_STATE, TIME_SYNC_TIMEOUT, SENSOR_FAILURE };
 
     void begin(); // leave BOOT, call once at the end of setup()
     void run(); // call every loop()
