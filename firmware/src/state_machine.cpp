@@ -9,6 +9,7 @@
 #include "reading.h"
 #include "telemetry_queue.h"
 #include "uplink.h"
+#include "health_report.h"
 
 namespace telemetry {
   namespace stateMachine {
@@ -23,12 +24,15 @@ namespace telemetry {
       uint32_t sampleSeq = 0; // last sequence number used
       unsigned long lastSampleAt = 0; // millis() of the last sample attempt
       uint8_t consecutiveSensorFailures = 0;
+      uint32_t totalSensorFailures = 0; // cumulative this session, reported in housekeeping
 
       bool samplingStarted = false; // first sample happens once, on the first NOMINAL or OFFLINE entry
       unsigned long lastSendFailureAt = 0; // millis() of the last network error, for backoff
       bool sendBackoffActive = false; // true while waiting out SEND_RETRY_BACKOFF_MS
-      uint32_t rejectedCount = 0; // poison readings dropped (housekeeping later)
+      uint32_t rejectedCount = 0; // poison readings dropped, reported in housekeeping
       unsigned long lastReconnectAt = 0; // millis() of the last OFFLINE reconnect attempt
+      bool healthSentOnce = false; // first report goes out on the first NOMINAL pass
+      unsigned long lastHealthAt = 0; // millis() of the last health report attempt
 
       void changeState(State next) { // this function must be called within this file to change state
         Serial.printf("[STATE] %s -> %s\n", stateToString(activeState), stateToString(next));
@@ -46,6 +50,7 @@ namespace telemetry {
 
         if (!sensors::read(reading.tempC, reading.humidity)) {
           ++consecutiveSensorFailures;
+          ++totalSensorFailures;
           Serial.printf("[DATA] Sensor read failed (%u/%u)\n", consecutiveSensorFailures, MAX_CONSECUTIVE_SENSOR_FAILURES);
           if (consecutiveSensorFailures >= MAX_CONSECUTIVE_SENSOR_FAILURES) {
             enterFault(FaultReason::SENSOR_FAILURE); // one bad read is noise, several in a row is a fault
@@ -54,6 +59,7 @@ namespace telemetry {
         }
 
         consecutiveSensorFailures = 0; // a good read clears the failure streak
+        reading.bootCount = systemInfo::bootCount(); // (bootCount, seq) stays unique across reboots
         reading.seq = ++sampleSeq; // first reading is #1; 0 means "none yet"
         reading.timestamp = timekeeping::nowEpoch(); // stamped when sampled, not when sent
 
@@ -116,6 +122,42 @@ namespace telemetry {
         }
       }
 
+      HealthReport buildHealthReport() {
+        HealthReport report;
+        report.timestamp = timekeeping::nowEpoch();
+        report.bootCount = systemInfo::bootCount();
+        report.resetReason = static_cast<uint8_t>(systemInfo::resetReason());
+        report.uptimeS = systemInfo::uptimeSeconds();
+        report.rssi = connectivity::rssi();
+        report.queueDepth = telemetryQueue::size();
+        report.droppedCount = telemetryQueue::droppedCount();
+        report.rejectedCount = rejectedCount;
+        report.sensorFailures = totalSensorFailures;
+        report.freeHeap = ESP.getFreeHeap();
+        report.minFreeHeap = ESP.getMinFreeHeap();
+        return report;
+      }
+
+      // Health is latest-wins: a failed report is logged and skipped, never queued or retried,
+      // because the next report replaces it anyway.
+      void sendHealthIfDue() {
+        if (healthSentOnce && millis() - lastHealthAt < HEALTH_INTERVAL_MS) { return; }
+        healthSentOnce = true;
+        lastHealthAt = millis();
+
+        HealthReport report = buildHealthReport();
+        uplink::SendResult result = uplink::sendHealth(report);
+        if (result == uplink::SendResult::OK) {
+          Serial.printf("[HEALTH] Sent: up %lu s, rssi %d dBm, queue %u, heap %lu B\n",
+                        static_cast<unsigned long>(report.uptimeS), report.rssi,
+                        static_cast<unsigned>(report.queueDepth),
+                        static_cast<unsigned long>(report.freeHeap));
+        } else {
+          Serial.printf("[HEALTH] Skipped (%s), next report in %lu s\n",
+                        uplink::sendResultToString(result), HEALTH_INTERVAL_MS / 1000UL);
+        }
+      }
+
       // ===== STATE HANDLERS =====
       void handleConnecting() {
         if (justEntered) {
@@ -167,6 +209,8 @@ namespace telemetry {
 
         sampleIfDue();
         if (activeState != State::NOMINAL) { return; } // takeSample() may have faulted
+
+        sendHealthIfDue();
 
         if (sendBackoffActive && millis() - lastSendFailureAt >= SEND_RETRY_BACKOFF_MS) {
           sendBackoffActive = false; // backoff over, try the oldest reading again
