@@ -7,7 +7,7 @@ namespace telemetry {
 
   // Identity
   constexpr const char* DEVICE_ID = "fresno_telemetry_prototype"; // unique device name
-  constexpr const char* FIRMWARE_VERSION = "1.0.0"; // bump on each release, report in telemetry
+  constexpr const char* FIRMWARE_VERSION = "1.1.0"; // bump on each release, report in telemetry
 
   // Serial
   constexpr unsigned long SERIAL_BAUD = 115200; // must match monitor_speed in platformio.ini
@@ -37,5 +37,10 @@ namespace telemetry {
   constexpr unsigned long UPLINK_TIMEOUT_MS = 5000; // max time one POST can block
   constexpr unsigned long SEND_RETRY_BACKOFF_MS = 10000; // wait after a network error
   constexpr unsigned long RECONNECT_INTERVAL_MS = 60000; // OFFLINE Wi-Fi retry period
+  constexpr const char* API_READINGS_PATH = "/readings"; // appended to API_BASE_URL from secrets.h
+  constexpr const char* API_HEALTH_PATH = "/health";
+
+  // Housekeeping
+  constexpr unsigned long HEALTH_INTERVAL_MS = 300000; // 5 min between health reports
 
 }
