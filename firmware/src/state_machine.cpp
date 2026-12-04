@@ -8,6 +8,7 @@
 #include "sensors.h"
 #include "reading.h"
 #include "telemetry_queue.h"
+#include "uplink.h"
 
 namespace telemetry {
   namespace stateMachine {
@@ -19,9 +20,15 @@ namespace telemetry {
       unsigned long stateEnteredAt = 0; // millis() when the current state began, for timeouts
       bool justEntered = false; // true on the first pass through a new state
 
-      uint32_t sampleSeq = 0;                // last sequence number used
-      unsigned long lastSampleAt = 0;        // millis() of the last sample attempt
+      uint32_t sampleSeq = 0; // last sequence number used
+      unsigned long lastSampleAt = 0; // millis() of the last sample attempt
       uint8_t consecutiveSensorFailures = 0;
+
+      bool samplingStarted = false; // first sample happens once, on the first NOMINAL or OFFLINE entry
+      unsigned long lastSendFailureAt = 0; // millis() of the last network error, for backoff
+      bool sendBackoffActive = false; // true while waiting out SEND_RETRY_BACKOFF_MS
+      uint32_t rejectedCount = 0; // poison readings dropped (housekeeping later)
+      unsigned long lastReconnectAt = 0; // millis() of the last OFFLINE reconnect attempt
 
       void changeState(State next) { // this function must be called within this file to change state
         Serial.printf("[STATE] %s -> %s\n", stateToString(activeState), stateToString(next));
@@ -50,13 +57,63 @@ namespace telemetry {
         reading.seq = ++sampleSeq; // first reading is #1; 0 means "none yet"
         reading.timestamp = timekeeping::nowEpoch(); // stamped when sampled, not when sent
 
-        telemetryQueue::push(reading); // held until a send succeeds (Milestone 5)
+        telemetryQueue::push(reading); // held until the API confirms it
 
         Serial.printf("[DATA] #%lu  t=%lu  %.1f C  %.0f %%  (queued: %u)\n",
                       static_cast<unsigned long>(reading.seq),
                       static_cast<unsigned long>(reading.timestamp),
                       reading.tempC, reading.humidity,
                       static_cast<unsigned>(telemetryQueue::size()));
+      }
+
+      // Takes the first sample of the session. Called on NOMINAL and OFFLINE entry, so
+      // whichever comes first after boot starts the schedule (no catch-up burst from 0).
+      void startSamplingIfNeeded() {
+        if (samplingStarted) { return; }
+        samplingStarted = true;
+        lastSampleAt = millis();
+        takeSample();
+      }
+
+      void sampleIfDue() {
+        if (millis() - lastSampleAt >= READ_INTERVAL_MS) {
+          lastSampleAt += READ_INTERVAL_MS; // advance by the interval so samples don't drift
+          takeSample();
+        }
+      }
+
+      void sendNext() {
+        Reading reading;
+        if (!telemetryQueue::peek(reading)) {
+          return; // nothing waiting
+        }
+
+        uplink::SendResult result = uplink::send(reading);
+        switch (result) {
+          case uplink::SendResult::OK:
+            telemetryQueue::pop(); // only remove a reading once the API confirms it
+            sendBackoffActive = false;
+            Serial.printf("[UPLINK] #%lu sent (queued: %u)\n",
+                          static_cast<unsigned long>(reading.seq),
+                          static_cast<unsigned>(telemetryQueue::size()));
+            break;
+          case uplink::SendResult::REJECTED:
+            telemetryQueue::pop(); // poison message: retrying would block the whole queue
+            ++rejectedCount;
+            Serial.printf("[UPLINK] #%lu dropped as %s (total rejected: %lu)\n",
+                          static_cast<unsigned long>(reading.seq),
+                          uplink::sendResultToString(result),
+                          static_cast<unsigned long>(rejectedCount));
+            break;
+          case uplink::SendResult::NETWORK_ERROR:
+            sendBackoffActive = true; // keep it queued and wait before retrying
+            lastSendFailureAt = millis();
+            Serial.printf("[UPLINK] #%lu kept, retrying in %lu s (queued: %u)\n",
+                          static_cast<unsigned long>(reading.seq),
+                          SEND_RETRY_BACKOFF_MS / 1000UL,
+                          static_cast<unsigned>(telemetryQueue::size()));
+            break;
+        }
       }
 
       // ===== STATE HANDLERS =====
@@ -97,9 +154,9 @@ namespace telemetry {
       void handleNominal() {
         if (justEntered) {
           justEntered = false;
-          takeSample(); // sample immediately on entry
-          if (activeState != State::NOMINAL) { return; } // takeSample() may have faulted
-          lastSampleAt = millis(); // next sample is READ_INTERVAL_MS from now
+          startSamplingIfNeeded();
+          if (activeState != State::NOMINAL) { return; } // first sample may have faulted
+          sendBackoffActive = false; // fresh link, try sending right away
         }
 
         if (!connectivity::isConnected()) {
@@ -108,20 +165,40 @@ namespace telemetry {
           return;
         }
 
-        if (millis() - lastSampleAt >= READ_INTERVAL_MS) {
-          lastSampleAt += READ_INTERVAL_MS; // advance by the interval so samples don't drift
-          takeSample();
+        sampleIfDue();
+        if (activeState != State::NOMINAL) { return; } // takeSample() may have faulted
+
+        if (sendBackoffActive && millis() - lastSendFailureAt >= SEND_RETRY_BACKOFF_MS) {
+          sendBackoffActive = false; // backoff over, try the oldest reading again
+        }
+        if (!sendBackoffActive && !telemetryQueue::isEmpty()) {
+          sendNext(); // one reading per loop pass, so sampling stays on schedule during a drain
         }
       }
 
       void handleOffline() {
         if (justEntered) {
           justEntered = false;
-          // TODO: entry action, log disconnect and start reconnect timer
+          Serial.printf("[NET] Offline, buffering readings (queued: %u)\n",
+                        static_cast<unsigned>(telemetryQueue::size()));
+          startSamplingIfNeeded(); // covers booting straight into OFFLINE
+          if (activeState != State::OFFLINE) { return; }
+          connectivity::beginConnect(); // first reconnect attempt, in the background
+          lastReconnectAt = millis();
         }
-        // TODO: temp fake transition for testing
-        if (timeInStateMs() >= 2000) {
-          enterFault(FaultReason::TEST);
+
+        sampleIfDue(); // keep the data flowing even without a link
+        if (activeState != State::OFFLINE) { return; }
+
+        if (connectivity::isConnected()) {
+          connectivity::logStatus();
+          changeState(State::NOMINAL); // the backlog drains from NOMINAL
+          return;
+        }
+
+        if (millis() - lastReconnectAt >= RECONNECT_INTERVAL_MS) {
+          lastReconnectAt = millis();
+          connectivity::beginConnect(); // sampling continues while this attempt runs
         }
       }
 
@@ -195,7 +272,6 @@ namespace telemetry {
         case FaultReason::INVALID_STATE:     return "INVALID_STATE";
         case FaultReason::TIME_SYNC_TIMEOUT: return "TIME_SYNC_TIMEOUT";
         case FaultReason::SENSOR_FAILURE:    return "SENSOR_FAILURE";
-        case FaultReason::TEST:              return "TEST";
         default:                             return "UNKNOWN";
       }
     }

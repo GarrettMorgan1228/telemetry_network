@@ -16,7 +16,7 @@ with a mode-based finite state machine, housekeeping telemetry, and fault handli
 [Dashboard (planned)] --HTTP GET (JSON)---+
 ```
 
-- **Firmware:** Samples sensors, timestamps readings, and sends them as JSON. Being rebuilt as modules; see [Firmware](#firmware).
+- **Firmware:** Samples sensors, timestamps and numbers each reading, buffers it, and sends it as JSON. See [Firmware](#firmware).
 - **API:** Validates incoming readings and is the only component that talks to the database.
 - **Database:** One `readings` table of time-series data.
 
@@ -43,14 +43,15 @@ Example payload:
 
 ```json
 {
-  "device_id": "fresno-01",
+  "device_id": "fresno_telemetry_prototype",
+  "seq": 42,
   "timestamp": 1796195675,
   "temp_c": 26.7,
   "humidity": 42
 }
 ```
 
-Timestamps are Unix time in UTC. Temperatures are stored in Celsius and converted only for display.
+All fields are required. `seq` increments with each reading per boot session, so a gap in `seq` means a reading was lost between station and database. Timestamps are Unix time in UTC, set when the reading is sampled. Temperatures are stored in Celsius and converted only for display.
 
 ### Build and run
 
@@ -69,7 +70,7 @@ The server listens on port 8000 on all interfaces so stations on the local netwo
 
 PlatformIO project for the Arduino Nano ESP32 (`firmware/`).
 
-**Current state:** modular structure with boot housekeeping, a state machine, and real Wi-Fi connection, NTP time sync, scheduled sensor sampling, and an onboard telemetry queue. API reporting is not wired in yet.
+**Current state:** modular structure with boot housekeeping, a state machine, and real Wi-Fi connection, NTP time sync, scheduled sensor sampling, an onboard telemetry queue, and store-and-forward upload to the API.
 
 | Module          | Responsibility                                                          |
 | --------------- | ----------------------------------------------------------------------- |
@@ -79,9 +80,15 @@ PlatformIO project for the Arduino Nano ESP32 (`firmware/`).
 | `telemetry_queue` (`lib/`) | 24 h ring buffer of readings awaiting upload; when full, overwrites the oldest and counts it as dropped. Includes `reading.h`, one timestamped sample with a sequence number for gap detection. Pure C++, unit-tested on PC |
 | `connectivity`  | Non-blocking Wi-Fi connect, link status, signal strength (RSSI)         |
 | `timekeeping`   | NTP sync in UTC, clock validity check, Unix timestamps                  |
+| `uplink`        | Serializes a reading to JSON and POSTs it; classifies the result as OK, network error or rejected |
 | `state_machine` | Station modes and fault handling                                        |
 
-The state machine runs `BOOT -> CONNECTING -> SYNCING_TIME -> NOMINAL <-> OFFLINE`, with `FAULT` reachable from any state. State changes are private to the module; other code can only read the state or raise a fault with a reason. `CONNECTING`, `SYNCING_TIME` and `NOMINAL` are implemented. CONNECTING retries every 20 s, or falls back to `OFFLINE` once the clock is valid. SYNCING_TIME faults with `TIME_SYNC_TIMEOUT` after 30 s. NOMINAL samples every 30 s, faults with `SENSOR_FAILURE` after 3 failed reads in a row, and moves to `OFFLINE` when Wi-Fi drops. `OFFLINE` is still a placeholder.
+The state machine runs `BOOT -> CONNECTING -> SYNCING_TIME -> NOMINAL <-> OFFLINE`, with `FAULT` reachable from any state. State changes are private to the module; other code can only read the state or raise a fault with a reason. - **CONNECTING** (boot only): retries every 20 s, or falls back to `OFFLINE` once the clock is valid.
+- **SYNCING_TIME:** faults with `TIME_SYNC_TIMEOUT` after 30 s.
+- **NOMINAL:** samples every 30 s and sends the oldest queued reading each loop pass, so a backlog drains while sampling stays on schedule. Faults with `SENSOR_FAILURE` after 3 failed reads in a row and moves to `OFFLINE` when Wi-Fi drops.
+- **OFFLINE:** keeps sampling into the queue and retries Wi-Fi every 60 s in the background, returning to `NOMINAL` when the link is back.
+
+**Store-and-forward policy:** a reading leaves the queue only after the API returns `201`. Network errors (no response, timeout, 5xx) keep it queued and retry after a 10 s backoff. A `4xx` rejection drops it and counts it, so one bad reading can never block the queue.
 
 ### Build and flash
 
